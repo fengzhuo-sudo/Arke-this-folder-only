@@ -212,6 +212,7 @@ fn view_options_flyout(cx: &mut TestAppContext) {
     // Icons from the flyout, then a slider position between two of Explorer's sizes.
     click(cx, "vo-icons");
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::LARGE));
+    click(cx, "vo-this-folder-only");
     assert!(
         view.update(cx, |v, _| v.view_options.is_open()),
         "stays open"
@@ -227,9 +228,18 @@ fn view_options_flyout(cx: &mut TestAppContext) {
             .peek(Path::new(r"C:\many"))
     });
     assert_eq!(remembered.map(|v| v.icons), Some(half));
+    assert!(remembered.unwrap().picked.this_folder_only);
     // The keys still land on Explorer's sizes.
     cx.simulate_keystrokes("ctrl-shift-4");
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));
+    assert!(cx.update(|_, cx| {
+        FolderViewStore::global(cx)
+            .read(cx)
+            .peek(Path::new(r"C:\many"))
+            .unwrap()
+            .picked
+            .this_folder_only
+    }));
     // Esc closes it first, without clearing the selection.
     cx.simulate_keystrokes("home escape");
     assert!(!view.update(cx, |v, _| v.view_options.is_open()));

@@ -1,6 +1,6 @@
 //! GPUI tests for remembering the view per folder (`folder_views.rs`, `explorer/folder_view.rs`).
 
-use gpui::AppContext;
+use gpui::{AppContext, Modifiers};
 use std::sync::Arc;
 
 use super::*;
@@ -678,6 +678,64 @@ fn folders_inside_take_the_view_of_the_folder_above(cx: &mut TestAppContext) {
     assert_eq!(view_mode(&view, cx), ViewMode::Details);
     assert_eq!(sort_of(&view, cx), (SortColumn::Name, true));
     assert!(!grouped(&view, cx), "the setting's default elsewhere");
+}
+
+/// The scope switch saves the parent's view alone; existing and newly opened children use
+/// Settings, then follow later default changes. Turning the switch off restores inheritance.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn this_folder_only_keeps_children_on_the_defaults(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\top", vec![dir("child"), dir("new")]);
+    fs.insert_dir(r"C:\top\child", vec![dir("deep"), file("x.txt", 1)]);
+    fs.insert_dir(r"C:\top\child\deep", vec![file("y.txt", 1)]);
+    fs.insert_dir(r"C:\top\new", vec![file("z.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\top");
+    wait_until(cx, &view, "top", loaded(r"C:\top"));
+    change_settings(cx, |s| s.default_view = ViewMode::List);
+    cx.simulate_keystrokes("ctrl-shift-2");
+    view.update(cx, |v, cx| v.set_sort(by_size_descending(), cx));
+
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} should be drawn"));
+        cx.simulate_click(bounds.center(), Modifiers::none());
+        cx.run_until_parked();
+    };
+    click(cx, "view-options");
+    click(cx, "vo-this-folder-only");
+    cx.simulate_keystrokes("escape");
+    assert!(remembered(cx, r"C:\top").unwrap().picked.this_folder_only);
+
+    for child in [r"C:\top\child", r"C:\top\child\deep", r"C:\top\new"] {
+        go(&view, cx, child);
+        assert_eq!(view_mode(&view, cx), ViewMode::List);
+        assert_eq!(sort_of(&view, cx), (SortColumn::Name, true));
+        assert_eq!(remembered(cx, child), None, "no saved overrides needed");
+    }
+    change_settings(cx, |s| s.default_view = ViewMode::Details);
+    assert_eq!(view_mode(&view, cx), ViewMode::Details);
+    go(&view, cx, r"C:\top");
+    assert_eq!(view_mode(&view, cx), ViewMode::Icons);
+    assert_eq!(sort_of(&view, cx), (SortColumn::Size, false));
+    click(cx, "view-options");
+    click(cx, "vo-this-folder-only");
+    cx.simulate_keystrokes("escape");
+    go(&view, cx, r"C:\top\new");
+    assert_eq!(view_mode(&view, cx), ViewMode::Icons);
+    assert_eq!(sort_of(&view, cx), (SortColumn::Size, false));
+
+    // Columns normally stay while browsing children, but this scope must still take effect.
+    go(&view, cx, r"C:\top");
+    cx.dispatch_action(crate::explorer::ViewColumns);
+    click(cx, "view-options");
+    click(cx, "vo-this-folder-only");
+    cx.simulate_keystrokes("escape");
+    go(&view, cx, r"C:\top\child");
+    assert_eq!(view_mode(&view, cx), ViewMode::Details);
 }
 
 /// #916: a folder that is mostly pictures and videos opens in Icons when nothing of its own is

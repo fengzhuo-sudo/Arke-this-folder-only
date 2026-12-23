@@ -7,8 +7,9 @@
 //!   the same slider sizes the pictures (`explorer/photos.rs`);
 //!   Details and List: row density (not in split panes, whose rows are tighter unless compact);
 //! - switches for grouping, the Details tree, hidden items and file name extensions. Grouping is
-//!   the folder's own (#478; "Group by" in the sort flyout says by what); the others are the same
-//!   settings as in Settings, so every tab follows.
+//!   the folder's own (#478; "Group by" in the sort flyout says by what); hidden items, the tree
+//!   and extensions are settings, so every tab follows;
+//! - "This folder only" keeps the folder's view choices from reaching subfolders.
 //!
 //! Clicking outside or Esc closes it. Opened with the mouse, nothing here takes focus away from the
 //! list, so the keyboard keeps working while it is open; opened from the keyboard or by a screen
@@ -116,6 +117,9 @@ impl Explorer {
             Choice::Switch(ViewSwitch::ShowHidden),
             Choice::Switch(ViewSwitch::ShowExtensions),
         ]);
+        if self.can_pick_view_scope() {
+            choices.push(Choice::Switch(ViewSwitch::ThisFolderOnly));
+        }
         choices
     }
 
@@ -333,7 +337,7 @@ impl Explorer {
             .filter_map(|&choice| match choice {
                 Choice::Switch(switch) => Some(toggle_row(
                     switch,
-                    switch.on(&settings, grouped),
+                    switch.on(&settings, grouped, self.view_is_this_folder_only()),
                     this.clone(),
                     mark(choice),
                     cx,
@@ -609,6 +613,12 @@ fn toggle_row(
     cx: &App,
 ) -> AnyElement {
     let (id, label, desc, shortcut) = match switch {
+        ViewSwitch::ThisFolderOnly => (
+            "vo-this-folder-only",
+            t!("view.this_folder_only"),
+            Some(t!("view.this_folder_only_desc")),
+            None,
+        ),
         ViewSwitch::GroupRows => ("vo-group-rows", t!("settings.group_rows"), None, None),
         ViewSwitch::DetailsTree => (
             "vo-details-tree",
@@ -667,12 +677,14 @@ fn toggle_row(
         .child(
             div().flex_none().child(match switch {
                 // The folder's own (#478), not a setting.
-                ViewSwitch::GroupRows => crate::components::Switch::new(id, on)
-                    .claim(claim)
-                    .on_toggle(move |_, _, cx| {
-                        let _ = this.update(cx, |this, cx| this.flip_view_switch(switch, cx));
-                    })
-                    .into_any_element(),
+                ViewSwitch::GroupRows | ViewSwitch::ThisFolderOnly => {
+                    crate::components::Switch::new(id, on)
+                        .claim(claim)
+                        .on_toggle(move |_, _, cx| {
+                            let _ = this.update(cx, |this, cx| this.flip_view_switch(switch, cx));
+                        })
+                        .into_any_element()
+                }
                 _ => crate::workspace::flyout_switch(id, on, move |s| switch.flip(s), claim),
             }),
         )

@@ -5,6 +5,39 @@ _version: 2
 # (CONTRIBUTING.md): it adds the language to crates/lang and writes the texts to translate.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
+view.this_folder_only:
+  en: This folder only
+  zh-TW: 僅此資料夾
+  zh-CN: 仅此文件夹
+  de: Nur dieser Ordner
+  es: Solo esta carpeta
+  pt-BR: Somente esta pasta
+  ja: このフォルダーのみ
+  ru: Только эта папка
+  fr: Ce dossier uniquement
+  ko: 이 폴더만
+  th: เฉพาะโฟลเดอร์นี้
+  vi: Chỉ thư mục này
+  it: Solo questa cartella
+  pl: Tylko ten folder
+  uk: Лише ця папка
+view.this_folder_only_desc:
+  en: Subfolders use defaults unless they have their own saved view
+  zh-TW: 子資料夾使用預設值，除非已儲存自己的檢視
+  zh-CN: 子文件夹使用默认值，除非已保存自己的视图
+  de: Unterordner verwenden die Vorgaben, sofern sie keine eigene Ansicht gespeichert haben
+  es: Las subcarpetas usan los valores predeterminados salvo que tengan una vista guardada
+  pt-BR: As subpastas usam os padrões, a menos que tenham sua própria exibição salva
+  ja: サブフォルダーは独自の表示が保存されていなければ既定値を使用します
+  ru: Подпапки используют настройки по умолчанию, если у них нет сохранённого вида
+  fr: Les sous-dossiers utilisent les valeurs par défaut sauf s’ils ont leur propre vue enregistrée
+  ko: 하위 폴더는 저장된 보기가 없으면 기본값을 사용합니다
+  th: โฟลเดอร์ย่อยใช้ค่าเริ่มต้น เว้นแต่จะมีมุมมองที่บันทึกไว้เอง
+  vi: Thư mục con dùng mặc định trừ khi đã lưu chế độ xem riêng
+  it: Le sottocartelle usano i valori predefiniti se non hanno una propria vista salvata
+  pl: Podfoldery używają ustawień domyślnych, chyba że mają własny zapisany widok
+  uk: Вкладені папки використовують типові налаштування, якщо не мають власного збереженого вигляду
+
 # ─── Known folders and drives (win::load_places)
 place.profile:
   en: "User folder"

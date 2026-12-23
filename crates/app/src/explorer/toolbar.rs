@@ -422,10 +422,11 @@ pub(super) enum Choice {
     Switch(ViewSwitch),
 }
 
-/// The view options flyout's switches: the same settings as in Settings, but grouping, which is
-/// the folder's own (#478).
+/// The view options flyout's switches: Settings, or the folder's own grouping and view scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ViewSwitch {
+    /// Remember the view for this folder without passing it to subfolders.
+    ThisFolderOnly,
     /// Group items, for the folder shown (not in Columns).
     GroupRows,
     /// The Details tree (Details only).
@@ -437,9 +438,10 @@ pub(super) enum ViewSwitch {
 }
 
 impl ViewSwitch {
-    /// Whether it is on: its setting, or for grouping whether the folder shown is `grouped`.
-    pub(super) const fn on(self, s: &Settings, grouped: bool) -> bool {
+    /// Whether it is on: its setting, or the folder's grouping and view scope.
+    pub(super) const fn on(self, s: &Settings, grouped: bool, this_folder_only: bool) -> bool {
         match self {
+            Self::ThisFolderOnly => this_folder_only,
             Self::GroupRows => grouped,
             Self::DetailsTree => s.details_tree,
             Self::ShowHidden => s.show_hidden,
@@ -447,11 +449,11 @@ impl ViewSwitch {
         }
     }
 
-    /// Turns its setting the other way. Grouping has none: the folder shown changes instead
+    /// Turns its setting the other way. Grouping and scope change the folder shown instead
     /// ([`Explorer::flip_view_switch`]).
     pub(super) const fn flip(self, s: &mut Settings) {
         match self {
-            Self::GroupRows => {}
+            Self::GroupRows | Self::ThisFolderOnly => {}
             Self::DetailsTree => s.details_tree = !s.details_tree,
             Self::ShowHidden => s.show_hidden = !s.show_hidden,
             Self::ShowExtensions => s.show_extensions = !s.show_extensions,
@@ -460,10 +462,10 @@ impl ViewSwitch {
 }
 
 impl Explorer {
-    /// A view options switch was flipped: its setting, for every tab, or the grouping of the
-    /// folder shown (#478).
+    /// A view options switch was flipped: its setting, or the folder's grouping or view scope.
     pub(super) fn flip_view_switch(&mut self, switch: ViewSwitch, cx: &mut Context<Self>) {
         match switch {
+            ViewSwitch::ThisFolderOnly => self.toggle_view_scope(cx),
             ViewSwitch::GroupRows => self.toggle_grouping(cx),
             _ => change(cx, |s| switch.flip(s)),
         }

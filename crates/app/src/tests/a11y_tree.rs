@@ -2204,6 +2204,28 @@ fn the_view_options_flyout_works_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(region, "list", "it stays in the list");
 }
 
+/// The folder scope switch is named for screen readers and works from the keyboard.
+#[gpui::test]
+fn the_view_options_flyout_scope_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    row_to(cx, &t!("view.options"));
+    press(cx, "space");
+    cx.simulate_keystrokes("end");
+    assert_eq!(
+        focused(&tree(cx)),
+        (
+            "Switch".to_owned(),
+            t!("view.this_folder_only").into_owned()
+        )
+    );
+    assert_eq!(choice(cx).2, "False");
+    press(cx, "space");
+    assert_eq!(choice(cx).2, "True");
+    press(cx, "space");
+    assert_eq!(choice(cx).2, "False");
+    cx.simulate_keystrokes("escape");
+}
+
 /// The favorites on Home are `C:\w`, Home is shown and the keyboard is on its first card.
 fn home_on_the_first_card(cx: &mut VisualTestContext) {
     cx.update(|_, cx| {

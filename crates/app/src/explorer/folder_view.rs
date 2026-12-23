@@ -4,6 +4,8 @@
 //! - Opening a folder (new tab, back/forward, path bar, sidebar, double-click) shows its remembered
 //!   view, icon size and sort, or else the nearest remembered folder's above it (#905), or else the
 //!   Settings defaults. Refreshing changes nothing.
+//! - "This folder only" keeps the chosen view in that folder. Subfolders use their own saved
+//!   choices or the Settings defaults instead of inheriting choices from above that boundary.
 //! - Grouping, where folders go and the Details columns are picked per folder too (#309, #478,
 //!   #732, #1020). Where folders go and the columns come from the folder, or the nearest folder
 //!   above it that picked them, or the settings. The grouping comes from the folder itself or
@@ -127,11 +129,13 @@ impl State {
             loaded: store.loaded(),
             defaults,
             picked: Picked {
+                this_folder_only: false,
                 group: None,
                 folders: None,
                 columns: None,
             },
             own: Picked {
+                this_folder_only: false,
                 group: None,
                 folders: None,
                 columns: None,
@@ -254,7 +258,7 @@ impl Explorer {
             return;
         }
         let resolved = FolderViewStore::global(cx).update(cx, |s, _| s.resolve(target));
-        if self.columns_move(target) {
+        if self.columns_move(target) && !self.folder_view.own.this_folder_only {
             // The columns keep the tab's view, sort and grouping; what the target picked for
             // itself is still what recording it keeps.
             self.folder_view.own = resolved.filter(|r| r.own).map_or_default(|r| r.view.picked);
@@ -436,6 +440,31 @@ impl Explorer {
         self.folder_view.grouping(self.display.group)
     }
 
+    /// The view's scope can be changed only for a loaded folder with view memory on.
+    pub(super) fn can_pick_view_scope(&self) -> bool {
+        self.folder_view.enabled
+            && !self.search.mode
+            && self.pending.is_none()
+            && self.current_path().is_some()
+    }
+
+    /// Whether this folder keeps its choices from reaching subfolders.
+    pub(super) const fn view_is_this_folder_only(&self) -> bool {
+        self.folder_view.own.this_folder_only
+    }
+
+    /// Change the folder's scope without changing how it is shown, and save it with its view.
+    pub(super) fn toggle_view_scope(&mut self, cx: &mut Context<Self>) {
+        if !self.can_pick_view_scope() {
+            return;
+        }
+        let only = !self.folder_view.own.this_folder_only;
+        self.folder_view.own.this_folder_only = only;
+        self.folder_view.picked.this_folder_only = only;
+        self.remember_folder_view(cx);
+        cx.notify();
+    }
+
     /// The user picked how to group the folder shown: show it and remember it for the folder.
     pub(super) fn pick_grouping(&mut self, grouping: Grouping, cx: &mut Context<Self>) {
         if grouping == self.group_choice() {
@@ -513,6 +542,7 @@ impl Explorer {
                 // The columns were the folder's; off, there are only the app-wide ones
                 self.folder_view.picked.columns = None;
                 self.folder_view.own = Picked {
+                    this_folder_only: false,
                     group: None,
                     folders: None,
                     columns: None,

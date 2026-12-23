@@ -6,7 +6,8 @@
 //! A folder never set takes what the nearest folder above it set (#905): its view and sort from
 //! the nearest remembered one, and each of folder order and columns from the nearest one that has
 //! it. Not its grouping: that is the folder's own, or else the default in Settings (#478). A
-//! folder set later above it reaches it the next time it opens.
+//! folder set later above it reaches it the next time it opens. "This folder only" stops that
+//! inheritance below the folder: subfolders keep their own choices or use the Settings defaults.
 //!
 //! Stored in its own file, `%APPDATA%\Arke\folder_views.json`, next to `settings.json` rather than
 //! inside it:
@@ -55,11 +56,13 @@ pub(crate) struct FolderView {
     pub(crate) picked: Picked,
 }
 
-/// What a folder may set beyond its view and sort; `None` where it hasn't, which takes the
+/// Scope and what a folder may set beyond its view and sort; `None` where it hasn't takes the
 /// nearest folder above that has (see [`FolderViews::resolve`]), or else the settings. The
 /// grouping is the exception: it never comes from a folder above.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Picked {
+    /// Keep this folder's choices here; subfolders without their own use the defaults.
+    pub(crate) this_folder_only: bool,
     /// How its list is grouped (#402, #478, #995).
     pub(crate) group: Option<Grouping>,
     /// Where its folders go (#309).
@@ -165,6 +168,13 @@ struct StoredFolder {
     sort_by: SortBy,
     #[serde(default)]
     descending: bool,
+    /// Absent in older files: the folder's view still carries down as before.
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    this_folder_only: bool,
     /// Secondary and tertiary sort keys; left out when there are none. Older Arke ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     then_by: Vec<StoredKey>,
@@ -373,6 +383,7 @@ impl FolderViews {
 
     /// How `path` is to be shown: its own remembered view, or the nearest remembered folder's
     /// above it, with folder order and columns each from the nearest folder that set it (#905).
+    /// A "this folder only" ancestor stops the search before any of its choices are taken.
     /// Its grouping is its own only (#478). `None` when neither it nor any folder above it is remembered. Counts as a use
     /// of `path` only. String work over the path's few ancestors; the file system isn't asked.
     pub(crate) fn resolve(&mut self, path: &Path) -> Option<Resolved> {
@@ -385,6 +396,11 @@ impl FolderViews {
             let Some(slot) = self.slots.get_mut(&folder_key(dir)) else {
                 continue;
             };
+            // This folder's choices do not reach descendants, including columns or folder
+            // order from further up. A descendant's own choices, already found, still win.
+            if depth != 0 && slot.view.picked.this_folder_only {
+                break;
+            }
             if depth == 0 {
                 slot.used = now;
             }
@@ -462,6 +478,7 @@ impl FolderViews {
                     icons: s.view.icons,
                     sort_by: SortBy::from_column(s.view.column),
                     descending: !s.view.ascending,
+                    this_folder_only: s.view.picked.this_folder_only,
                     then_by: s
                         .view
                         .then
@@ -496,6 +513,7 @@ impl FolderViews {
                     ascending: !folder.descending,
                     then: then_keys(folder.sort_by.column(), &folder.then_by),
                     picked: Picked {
+                        this_folder_only: folder.this_folder_only,
                         group: folder.group.as_ref().map(StoredGroup::grouping),
                         folders: folder.folders,
                         columns: folder.columns.as_ref().map(StoredColumns::columns),
@@ -1076,6 +1094,95 @@ mod tests {
         assert_eq!(below.picked.group, None);
     }
 
+    /// A scope boundary also stops choices from further up, while explicit choices below it win.
+    #[test]
+    fn this_folder_only_stops_inheritance_below_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top_path = tmp.path().join("top");
+        let only_path = top_path.join("only");
+        let child_path = only_path.join("child");
+        let deep_path = child_path.join("deep");
+        let sibling_path = top_path.join("sibling");
+        let mut views = FolderViews::default();
+        let mut top = icons();
+        top.picked.folders = Some(FolderOrder::Mixed);
+        top.picked.columns = Some(crate::prefs::FolderColumns::from_keys(&[], &[], &[]));
+        views.insert(&top_path, top);
+        let mut only = fv(ViewMode::List, SortColumn::Size, false);
+        only.picked.this_folder_only = true;
+        views.insert(&only_path, only);
+
+        let own = views.resolve(&only_path).unwrap();
+        assert!(own.own);
+        assert_eq!(own.view, only);
+        assert_eq!(own.picked.folders, top.picked.folders);
+        assert_eq!(views.resolve(&child_path), None);
+        assert_eq!(views.resolve(&deep_path), None);
+        assert_eq!(views.resolve(&sibling_path).unwrap().view, top);
+
+        // Saved views below the boundary still work, but their missing columns/order use defaults.
+        let child = fv(ViewMode::Details, SortColumn::Modified, true);
+        views.insert(&child_path, child);
+        let own_child = views.resolve(&child_path).unwrap();
+        assert!(own_child.own);
+        assert_eq!(own_child.view, child);
+        assert_eq!(own_child.picked, Picked::default());
+        let deep = views.resolve(&deep_path).unwrap();
+        assert!(!deep.own);
+        assert_eq!(deep.view, child);
+        assert_eq!(deep.picked, Picked::default());
+
+        // Turning it off restores the existing inheritance behavior, without losing any view.
+        only.picked.this_folder_only = false;
+        views.insert(&only_path, only);
+        let deep = views.resolve(&deep_path).unwrap();
+        assert_eq!(deep.view, child);
+        assert_eq!(deep.picked.folders, top.picked.folders);
+        assert_eq!(deep.picked.columns, top.picked.columns);
+        assert_eq!(views.resolve(&only_path.join("new")).unwrap().view, only);
+    }
+
+    /// Scope survives a restart; old and malformed values preserve the existing behavior.
+    #[test]
+    fn this_folder_only_round_trips_and_defaults_to_inheritance() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("folder_views.json");
+        let folder = tmp.path().join("only");
+        let mut only = icons();
+        only.picked.this_folder_only = true;
+        let mut views = FolderViews::default();
+        views.insert(&folder, only);
+        save(&path, &views.to_file()).unwrap();
+        let mut back = load(&path).unwrap();
+        assert_eq!(back.peek(&folder), Some(only));
+        assert_eq!(back.resolve(&folder.join("new")), None);
+
+        let mut value = serde_json::to_value(views.to_file()).unwrap();
+        for scope in [
+            None,
+            Some(serde_json::json!("invalid")),
+            Some(serde_json::json!(false)),
+        ] {
+            let entry = value["folders"][0].as_object_mut().unwrap();
+            if let Some(scope) = scope {
+                entry.insert("this_folder_only".into(), scope);
+            } else {
+                entry.remove("this_folder_only");
+            }
+            let bytes = serde_json::to_vec(&value).unwrap();
+            let mut back = FolderViews::from_folders(parse(&bytes, &path).unwrap(), MAX_FOLDERS);
+            let inherited = back.resolve(&folder.join("new")).unwrap();
+            assert!(!inherited.own);
+            assert!(!inherited.view.picked.this_folder_only);
+            assert_eq!(inherited.view.view, ViewMode::Icons);
+            assert!(
+                !serde_json::to_string(&back.to_file())
+                    .unwrap()
+                    .contains("this_folder_only")
+            );
+        }
+    }
+
     /// Grouping, folder order and columns survive the file, are left out when not set, and one
     /// that can't be read drops only itself.
     #[test]
@@ -1087,6 +1194,7 @@ mod tests {
         columns.set_width(Col::Size, Some(gpui::px(140.)));
         let mut set = fv(ViewMode::Details, SortColumn::Name, true);
         set.picked = Picked {
+            this_folder_only: false,
             group: Some(Grouping {
                 on: true,
                 by: Some(SortColumn::Modified),
